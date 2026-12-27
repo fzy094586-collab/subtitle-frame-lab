@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>The missing 好。 | Frame lab</title>
+<style>
+body{background:#f3efe7;color:#172e37;font:16px/1.55 system-ui;margin:5% auto;padding:0 5%;max-width:1000px}
+header{display:flex;align-items:center;justify-content:space-between;border-top:3px solid;padding-top:15px}
+h1{font:clamp(44px,6vw,79px)/1 Georgia;margin:30px 0 10px;letter-spacing:-2px}
+b,summary{font-weight:700;letter-spacing:1px}
+select,textarea{font:inherit;border:1px solid #43646b;background:white;padding:8px;border-radius:6px}
+textarea{display:block;width:95%;height:300px;font:16px/1.5 monospace;margin:12px 0}
+section{background:#18363d;color:#fcf7ee;border-radius:10px;padding:22px;margin-top:25px}
+#bars{display:grid;gap:15px;margin-top:14px}
+.track{position:relative;height:11px;background:#324e54;margin:7px 0 10px;border-radius:3px}
+.mark{position:absolute;background:#8ae4ce;height:100%;border-radius:3px}
+em{font:16px/1.5 system-ui;color:#ffbc86}small{opacity:.85}
+summary,select{cursor:pointer}details{margin:20px 0}footer{border-top:1px solid #829491;padding:16px 0}
+a{color:inherit}strong{color:#99e9d4} article{overflow-wrap:anywhere}
+.bench{border:1px solid #98afa9;border-radius:10px;margin:18px 0 20px;overflow:hidden;background:#fffdf8}
+.bench h2{font:700 14px/1.5 system-ui;margin:0 0 4px}.bench p{margin:0;font-size:14px}.intro{padding:12px 18px}
+.frames{display:flex;flex-wrap:wrap;gap:1px;background:#c6d2cd;border-top:1px solid #c6d2cd}
+.cell{flex:1 0 96px;text-align:center;background:#fffdf8;padding:8px 0 10px;font:13px/1.55 system-ui}
+.cell span{display:block;font-weight:650;color:#395962}.cell .word{font:21px/1.6 system-ui;color:#788687;min-height:34px}
+.cell.hit{background:#bcefdc}.cell.hit .word{color:#193b37;font-weight:bold}
+.cell.gap{background:#ffe3cb}.cell.gap .word{color:#9a431f}
+@media(max-width:620px){header{gap:8px;font-size:13px}section{padding:14px}textarea{box-sizing:border-box;width:100%}.cell{flex-basis:30%}h1{font-size:40px}}
+</style>
+<header><b>SUBTITLE LAB / 字幕检查</b><select aria-label="Frames per second" id="rate">
+<option>25</option><option>24</option><option>24000/1001</option><option>30000/1001</option><option>30</option><option>60</option></select></header>
+<h1>The missing 好。</h1>
+<p>At 25 fps a short reply slips between two frames. Switch to 60 fps to find the missing word.</p>
+<div id="bench" class="bench">
+  <div class="intro"><h2>FRAME BY FRAME · 逐帧查看</h2>
+  <p>Look for 好。between 1,001 and 1,033 ms. Each tile samples the conversation at one frame start.</p></div>
+  <div class="frames" id="frames"></div>
+</div>
+<section aria-live="polite"><b id="stat"></b><div id="bars"></div></section>
+<p>Bars show sampled frame spans. Orange flags link to the reasoning behind each check. Frame numbers start at zero. The stop index is excluded.</p>
+<details><summary>Try your own plain SRT · processed locally</summary><textarea id="source" aria-label="SRT text" spellcheck="false">1
+00:00:00,000 --> 00:00:01,000
+今晚去河边走走
+，好吗？
+
+2
+00:00:01,001 --> 00:00:01,033
+好。
+
+3
+00:00:01,034 --> 00:00:02,201
+带上那本《
+夜航》吧。
+
+4
+00:00:02,200 --> 00:00:03,000
+这就来。
+</textarea></details>
+<footer>Constant frame rate · samples at frame starts · <a href="notes/04-grid/SKILL.md">Frame model</a> · <a href="README.md">Evidence guide</a></footer>
+<script>
+// Exact half-open sampling. Inputs are milliseconds and a rational FPS.
+
+
+
+function span(a,b,p,q){
+  const frame = t => Number((BigInt(t)*BigInt(p)+1000n*BigInt(q)-1n)/(1000n*BigInt(q)));
+  return [frame(a),frame(b)];
+}
+function ms(s){
+  const m=/^(\d{2}):([0-5]\d):([0-5]\d),(\d{3})$/.exec(s);
+  if(!m) throw Error('Invalid SRT timestamp '+s);
+  return ((+m[1]*60 + +m[2])*60 + +m[3])*1000 + +m[4];
+}
+function audit(text,rate='25'){
+  if(!/^[1-9]\d{0,6}(\/[1-9]\d{0,6})?$/.test(rate)) throw Error('Use integer FPS or P/Q');
+  const [p,q=1]=rate.split('/').map(Number);
+  if(p/q>1000) throw Error('Unsupported rate');
+  const rows=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').trim().split(/\n[ \t]*\n+/).map((part,i)=>{
+    const [id,t='',...lines]=part.split('\n');
+    if(!/^\d+$/.test(id)||!lines.length) throw Error('Malformed block '+(i+1));
+    const times=t.trim().split(/\s+-->\s+/);
+    if(times.length!==2) throw Error('Malformed range in block '+(i+1));
+    const [a,b]=times.map(ms);
+    if(a>=b) throw Error('Nonpositive duration in block '+(i+1));
+    const [start,end]=span(a,b,p,q);
+    const flags=[];
+    if(start===end) flags.push('ghostcue');
+    for(let j=1;j<lines.length;j++){
+      if(/^[，。！？）》”]/u.test(lines[j].trim())||/[（《“]$/u.test(lines[j-1].trim()))
+        flags.push('hanbreak at line '+(j+1));
+    }
+    return {block:i+1,id,a,b,start,end,frames:end-start,flags};
+  }).sort((x,y)=>x.a-y.a);
+  let active=[],stop;
+  for(const r of rows){
+    active=active.filter(x=>x.b>r.a);
+    for(const x of active){
+      const common=Math.min(r.end,x.end)-r.start;
+      r.flags.push((common>0?'sharedframe':'time-only')+' with block '+x.block);
+    }
+    active.push(r);
+    if(!r.frames)continue;
+    if(stop!==undefined && r.start===stop+1) r.flags.push('flashgap at frame '+stop);
+    stop=Math.max(stop??0,r.end);
+  }
+  return rows;
+}
+
+const $=s=>document.getElementById(s);
+const original=$('source').value;
+function strip(rows,rate){
+  const [p,q=1]=rate.split('/').map(Number);
+  const cells=$('frames');
+  cells.replaceChildren();
+  const lastBefore=Math.floor(1001*p/(q*1000));
+  for(let k=lastBefore-1;k<=lastBefore+3;k++){
+    const card=document.createElement('div');
+    const cue=rows.find(r=>r.start<=k&&k<r.end);
+    const pos=document.createElement('span'), word=document.createElement('div');
+    pos.textContent='Frame '+k;
+    word.className='word';
+    word.textContent=cue?['','好吗？','好。','带上…','这就来。'][cue.block]:'—';
+    card.className='cell'+(!cue?' gap':cue.block===2?' hit':'');
+    card.append(pos,word,(1000*q*k/p).toFixed(2)+' ms');
+    cells.append(card);
+  }
+}
+const key={'ghostcue':'01-ghost',sharedframe:'02-overlap','time-only':'02-overlap',flashgap:'03-gap',hanbreak:'05-chinese'};
+function show(){
+  const input=$('source').value;
+  $('bench').hidden=input!==original;
+  $('bars').replaceChildren();
+  try{
+    if(input.length>20000)throw Error('Limit the preview to 20,000 characters.');
+    const blocks=input.trim().split(/\n[ \t]*\n+/);
+    if(blocks.length>100)throw Error('Limit the preview to 100 cues.');
+    const rows=audit(input,$('rate').value);
+    if(input===original)strip(rows,$('rate').value);
+    const width=Math.max(1,...rows.map(x=>x.end));
+    $('stat').textContent=$('rate').value+' FPS  /  '+rows.length+' cues  /  '+rows.filter(r=>!r.frames).length+' missing';
+    for(const r of rows){
+      const article=document.createElement('article');
+      article.innerHTML='<strong></strong><div class="track"><div class="mark"></div></div><small></small><em></em>';
+      article.querySelector('strong').textContent=r.block+' · '+blocks[r.block-1].split('\n').slice(2).join(' / ');
+      const mark=article.querySelector('.mark');
+      mark.style.left=(100*r.start/width)+'%';
+      mark.style.width=r.frames?(100*r.frames/width)+'%':'3px';
+      if(!r.frames)mark.style.background='#ffae79';
+      article.querySelector('small').textContent=r.a+'–'+r.b+' ms · ['+r.start+', '+r.end+') · '+r.frames+(r.frames===1?' frame':' frames');
+      for(const flag of r.flags){
+        const a=document.createElement('a'); a.href='notes/'+key[flag.split(' ')[0]]+'/SKILL.md';
+        a.textContent=flag;article.querySelector('em').append('  ·  ',a);
+      }
+      $('bars').append(article);
+    }
+  }catch(e){$('stat').textContent=e.message}
+}
+$('rate').onchange=show;$('source').oninput=show;show();
+</script></html>
